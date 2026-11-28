@@ -62,6 +62,8 @@ void Ui::selectPreset(int idx, uint32_t nowMs) {
 
 void Ui::noteOn(int note, int vel) {
     if (note < 0 || note > 127) return;
+    // Ponowne uderzenie tego samego dźwięku: najpierw zamknij poprzedni w MIDI (DAW nie zawiesi nuty).
+    if (sounding_[note]) out_.midiOut(0x80, (uint8_t)note, 0);
     sounding_[note] = true;
     out_.toSynth(synth::Event::noteOn((uint8_t)note, (uint8_t)vel));
     out_.midiOut(0x90, (uint8_t)note, (uint8_t)vel);
@@ -420,9 +422,18 @@ void Ui::draw(Canvas& c, uint32_t nowMs) const {
             x = c.text(x + 2, 32, nn);
         }
     } else {
-        c.text(0, 16, "graj K1..K7");
+        // Ściągawka: który przycisk gra jaki akord w tej tonacji (z aktualnym kolorem joysticka).
+        for (int d = 0; d < 7; ++d) {
+            const chords::Chord ch = chords::build(key_, minor_, d, mod_);
+            // Długie nazwy (np. "F#m7b5") bez numeru, żeby nie nachodziły na sąsiada.
+            if (std::strlen(ch.name) <= 4)
+                snprintf(buf, sizeof(buf), "%d%s", d + 1, ch.name);
+            else
+                snprintf(buf, sizeof(buf), "%s", ch.name);
+            c.text((d % 4) * 32, d < 4 ? 13 : 23, buf);
+        }
     }
-    if (mod_ != chords::kNone) c.textRight(127, 22, chords::modLabel(mod_));
+    if (mod_ != chords::kNone && degree_ >= 0) c.textRight(127, 22, chords::modLabel(mod_));
 
     // Brzmienie + aktywne głosy
     snprintf(buf, sizeof(buf), "%d %s", preset_ + 1, synth::preset(preset_).name);

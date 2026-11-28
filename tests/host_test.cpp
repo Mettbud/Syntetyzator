@@ -63,6 +63,52 @@ static void testChords() {
     CHECK(move <= 3);
 }
 
+
+// Losowe naciskanie wszystkiego: po puszczeniu i STOP nic nie może grać, brak NaN.
+static void testFuzz() {
+    static synth::Synth syn;
+    syn.init(48000.f);
+    struct Out : ui::Output {
+        synth::Synth* s;
+        int on[128] = {};
+        void toSynth(const synth::Event& e) override { s->handleEvent(e); }
+        void midiOut(uint8_t st, uint8_t d1, uint8_t) override {
+            if ((st & 0xF0) == 0x90) on[d1]++;
+            if ((st & 0xF0) == 0x80) on[d1]--;
+        }
+    } o;
+    o.s = &syn;
+    ui::Ui u(o);
+    u.init(0);
+    uint32_t rng = 12345;
+    auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+    bool down[8] = {};
+    bool bad = false;
+    int16_t buf[64 * 2];
+    for (uint32_t ms = 1; ms < 120000; ++ms) {
+        const uint32_t r = rnd() % 1000;
+        if (r < 8) { int b = (int)(rnd() % 8); down[b] = !down[b]; u.onButton(b, down[b], ms); }
+        else if (r < 12) u.onJoystick(((int)(rnd() % 3) - 1) * 0.9f, ((int)(rnd() % 3) - 1) * 0.9f, ms);
+        else if (r < 13) u.onJoySwitch(true, ms);
+        else if (r < 16) u.onPot((int)(rnd() % 2), (float)(rnd() % 1000) / 1000.f, ms);
+        u.tick(ms);
+        if (ms % 4 == 0) {
+            syn.render(buf, 64);
+            for (int i = 0; i < 128; ++i) bad |= buf[i] == INT16_MIN;
+        }
+    }
+    for (int b = 0; b < 8; ++b) if (down[b]) u.onButton(b, false, 120000);
+    u.onButton(ui::Ui::kFnButton, true, 120001);
+    u.onButton(ui::Ui::kFnButton, false, 120002);  // STOP
+    for (int i = 0; i < 48000 * 12 / 64; ++i) syn.render(buf, 64);
+    int stuck = 0;
+    for (int n = 0; n < 128; ++n) stuck += o.on[n] != 0;
+    std::printf("Fuzz: zawieszone nuty MIDI %d, aktywne głosy po STOP 0x%x\n", stuck, syn.activeVoiceMask());
+    CHECK(stuck == 0);
+    CHECK(syn.activeVoiceMask() == 0);
+    CHECK(!bad);
+}
+
 // ---------------------------------------------------------------- symulacja całego urządzenia
 
 struct Sim : ui::Output {
@@ -108,6 +154,7 @@ static void savePbm(const Canvas& c, const char* path) {
 int main(int argc, char** argv) {
     const char* outDir = argc > 1 ? argv[1] : ".";
     testChords();
+    testFuzz();
 
     const int fs = 48000;
     g_syn.init((float)fs);
