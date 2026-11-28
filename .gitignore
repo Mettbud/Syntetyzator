@@ -2,3 +2,4 @@ build/
 build-host/
 .vscode/
 *.uf2
+do_pobrania/
